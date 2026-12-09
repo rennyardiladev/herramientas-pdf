@@ -3467,6 +3467,16 @@ var qrcode = function() {
     return file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   }
 
+  /* Lee el archivo una sola vez y guarda los bytes: en el teléfono un archivo
+     de la nube (Drive, iCloud) puede dejar de estar disponible después. */
+  function readBytes(file) {
+    if (!file.__bytes) file.__bytes = file.arrayBuffer();
+    return file.__bytes;
+  }
+  function freshBytes(file) {
+    return readBytes(file).then(function (buffer) { return new Uint8Array(buffer.slice(0)); });
+  }
+
   function checkFileSize(file) {
     var max = limits().maxFileMB * 1024 * 1024;
     if (file.size > max) {
@@ -3610,7 +3620,7 @@ var qrcode = function() {
 
   function addFileToPdf(out, file) {
     if (isPdf(file)) {
-      return file.arrayBuffer().then(function (buffer) {
+      return freshBytes(file).then(function (buffer) {
         return PDFLib.PDFDocument.load(buffer, { ignoreEncryption: true }).then(function (src) {
           return out.copyPages(src, src.getPageIndices()).then(function (pages) {
             pages.forEach(function (page) { out.addPage(page); });
@@ -3666,6 +3676,9 @@ var qrcode = function() {
     var msg = (err && err.message) || '';
     if (/encrypt|password/i.test(msg)) return 'Ese PDF tiene contraseña. Quítala en tu computadora y vuelve a intentarlo.';
     if (/no pdf|invalid|header/i.test(msg)) return 'Uno de los archivos no es un PDF que pueda leer. Prueba con otro.';
+    if (/could not be found|not found|notreadable|unreadable/i.test(msg)) {
+      return 'No pude leer el archivo. Si viene de la nube (Drive, iCloud), descárgalo primero al teléfono y vuelve a intentarlo.';
+    }
     return 'No pude completar el trabajo: ' + (msg || 'error desconocido') + '. Prueba con otro archivo.';
   }
 
@@ -3700,7 +3713,7 @@ var qrcode = function() {
     $('#split-setup').hidden = false;
     $('#split-meta').textContent = file.name + ' · ' + fmtBytes(file.size) + ' · leyendo páginas...';
     $('#split-range').value = '';
-    file.arrayBuffer().then(function (buffer) {
+    freshBytes(file).then(function (buffer) {
       return PDFLib.PDFDocument.load(buffer, { ignoreEncryption: true }).then(function (doc) {
         splitFile.pages = doc.getPageCount();
         $('#split-meta').textContent = file.name + ' · ' + fmtBytes(file.size) + ' · ' + doc.getPageCount() + ' páginas';
@@ -3734,7 +3747,7 @@ var qrcode = function() {
     setStatus('Dividiendo...', 'busy');
     clearResult($('#split-result'));
 
-    splitFile.arrayBuffer().then(function (buffer) {
+    freshBytes(splitFile).then(function (buffer) {
       return PDFLib.PDFDocument.load(buffer, { ignoreEncryption: true });
     }).then(function (src) {
       if (!groups) {
@@ -3803,6 +3816,8 @@ var qrcode = function() {
   App.getPlan = getPlan;
   App.friendlyPdfError = friendlyPdfError;
   App.jpegFromImage = jpegFromImage;
+  App.readBytes = readBytes;
+  App.freshBytes = freshBytes;
   App.showPanel = showPanel;
   window.App = App;
 
@@ -3893,8 +3908,8 @@ var qrcode = function() {
   };
 
   function loadPdfJs(file) {
-    return file.arrayBuffer().then(function (buffer) {
-      return pdfjsLib.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false }).promise;
+    return App.freshBytes(file).then(function (bytes) {
+      return pdfjsLib.getDocument({ data: bytes, isEvalSupported: false }).promise;
     });
   }
 
